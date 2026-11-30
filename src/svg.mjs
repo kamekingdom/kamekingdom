@@ -5,7 +5,7 @@ const GAP = 3;
 const PITCH = CELL + GAP;
 const MARGIN_X = 14;
 const MARGIN_Y = 14;
-const R = CELL * 0.85;
+const R = CELL * 0.7;
 const SECONDS_PER_CELL = 0.12;
 const EAT_SECONDS = SECONDS_PER_CELL * 0.28;
 const START_PAUSE = 0.4;
@@ -144,7 +144,7 @@ const centerY = (day) => MARGIN_Y + day * PITCH + CELL / 2;
 const cellKey = (cell) => cell.join(",");
 
 function foodOrder(grid, options) {
-  const food = grid.map((week) => week.map((cell) => cell?.level > 0 ? cell : undefined));
+  const food = grid.map((week) => week.map((cell) => cell?.level === 0 ? cell : undefined));
   const seen = new Set();
   const order = [];
   for (let week = 0; week < food.length; week++) {
@@ -239,7 +239,7 @@ function eatAnimation(arrival, duration) {
 function renderPortals(portals, duration) {
   return portals.map(({ from, to, flash, hide, land, end }) => {
     const rings = [from, to].map(([week, day]) =>
-      `<circle cx="${centerX(week)}" cy="${centerY(day)}" r="8.5"/>`).join("");
+      `<circle cx="${centerX(week)}" cy="${centerY(day)}" r="8"/>`).join("");
     const pulse = animateOpacity([[0, 0], [flash, 0], [hide, 1], [land, 1], [end, 0], [duration, 0]], duration);
     return `<g class="portal" opacity="0">${rings}${pulse}</g>`;
   }).join("");
@@ -274,26 +274,27 @@ export function buildSvg(grid, options) {
   const timeline = order.length ? playback(order) : null;
   const width = MARGIN_X * 2 + grid.length * PITCH - GAP;
   const height = MARGIN_Y * 2 + ROWS * PITCH - GAP;
-  const emptyCells = [];
   const squares = [];
+  const pellets = [];
   for (let week = 0; week < grid.length; week++) {
     for (let day = 0; day < ROWS; day++) {
       const cell = grid[week][day];
       if (!cell) continue;
       const x = MARGIN_X + week * PITCH;
       const y = MARGIN_Y + day * PITCH;
-      emptyCells.push(
-        `<rect class="empty" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2"/>`,
+      const style = cell.level === 0 ? "empty" : `l${cell.level}`;
+      squares.push(
+        `<rect class="${style}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2"/>`,
       );
-      if (cell.level > 0) {
+      if (cell.level === 0) {
         const eaten = eatAnimation(timeline.visits.get(`${week},${day}`), timeline.duration);
-        squares.push(
-          `<rect class="l${cell.level}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2">${eaten}</rect>`,
+        pellets.push(
+          `<circle class="pellet" cx="${centerX(week)}" cy="${centerY(day)}" r="1.6">${eaten}</circle>`,
         );
       }
     }
   }
-  if (emptyCells.length === 0) throw new RangeError("Contribution grid must contain at least one day");
+  if (squares.length === 0) throw new RangeError("Contribution grid must contain at least one day");
   const portals = timeline ? renderPortals(timeline.portals, timeline.duration) : "";
   const pacman = timeline ? renderPacman(order, timeline) : "";
 
@@ -301,22 +302,23 @@ export function buildSvg(grid, options) {
   <style>
     :root {
       --empty:#ebedf0; --l1:#9be9a8; --l2:#40c463; --l3:#30a14e; --l4:#216e39;
-      --pac:#ffd93b; --portal:#8250df;
+      --pac:#ffd93b; --pellet:#a56a00; --portal:#8250df;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --empty:#161b22; --l1:#0e4429; --l2:#006d32; --l3:#26a641; --l4:#39d353;
-        --pac:#ffd93b; --portal:#bc8cff;
+        --pac:#ffd93b; --pellet:#ffe08a; --portal:#bc8cff;
       }
     }
     .empty { fill: var(--empty); }
     .l1 { fill: var(--l1); } .l2 { fill: var(--l2); }
     .l3 { fill: var(--l3); } .l4 { fill: var(--l4); }
     .pac { fill: var(--pac); }
+    .pellet { fill: var(--pellet); }
     .portal { fill: none; stroke: var(--portal); stroke-width: 1.8; }
   </style>
-  <g>${emptyCells.join("")}</g>
   <g>${squares.join("")}</g>
+  <g>${pellets.join("")}</g>
   <g>${portals}</g>
   ${pacman}
 </svg>`;

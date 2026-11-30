@@ -23,9 +23,10 @@ generated artifacts therefore have separate publication paths.
   weeks stay missing rather than appearing as zero-contribution days.
 - Contribution levels are relative to the largest count in the fetched calendar.
   They are this renderer's scale, not a copy of GitHub's own color thresholds.
-- Days with zero contributions remain visible as empty squares. Only days with
-  contributions are visited and eaten. A calendar with no contributions stays static.
-- Within each group of adjoining contribution days, the route tries a randomized
+- Days with contributions keep their GitHub-style color and act as walls.
+  Days with zero contributions contain pellets. A calendar with walls on every
+  day stays static.
+- Within each group of adjoining pellet cells, the route tries a randomized
   Hamiltonian path (each cell once), using
   a minimum-remaining-neighbors heuristic and then backbite moves for variety.
   Days with only one neighbor are tried as endpoints first.

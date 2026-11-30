@@ -39,12 +39,12 @@ test("empty calendars have a clear rendering error and no path", () => {
   }
 });
 
-test("a single contribution day renders without invalid numbers", () => {
-  const grid = [[{ count: 3, level: 1 }]];
+test("a single food cell renders without invalid numbers", () => {
+  const grid = [[{ count: 0, level: 0 }]];
   assert.deepEqual(pathOrder(grid), [[0, 0]]);
   const svg = buildSvg(grid);
   assert.match(svg, /^<svg /);
-  assert.match(svg, /class="l1"/);
+  assert.match(svg, /class="pellet"/);
   assert.match(svg, /class="pac" transform="translate\(20,20\)"/);
   assert.doesNotMatch(svg, /<animateMotion/);
   assert.doesNotMatch(svg, /NaN|Infinity|undefined/);
@@ -89,8 +89,8 @@ test("partial first and last weeks retain valid routes", () => {
 test("every annual fade has strictly increasing times within one playback", () => {
   const grid = demoCalendar();
   const svg = buildSvg(grid, { random: seededRandom(7) });
-  const fades = [...svg.matchAll(/<rect class="l[1-4]"[^>]*>(<animate attributeName="opacity"[^>]*>)/g)];
-  assert.equal(fades.length, grid.flat().filter(({ level }) => level > 0).length);
+  const fades = [...svg.matchAll(/<circle class="pellet"[^>]*>(<animate attributeName="opacity"[^>]*>)/g)];
+  assert.equal(fades.length, grid.flat().filter(({ level }) => level === 0).length);
   for (const [tag] of fades) {
     const times = tag.match(/keyTimes="([^"]+)"/)[1].split(";").map(Number);
     const values = tag.match(/values="([^"]+)"/)[1].split(";");
@@ -104,7 +104,7 @@ test("every annual fade has strictly increasing times within one playback", () =
 });
 
 test("motion and fades end together, with time to show the last eaten cell", () => {
-  const day = { count: 1, level: 4 };
+  const day = { count: 0, level: 0 };
   const svg = buildSvg([[day, day]], { random: seededRandom(1) });
   assert.match(svg, /<animateMotion begin="0\.4s" dur="0\.72s"[^>]*keyPoints="0;1;1" keyTimes="0;0\.166667;1"/);
   assert.match(svg, /<animate attributeName="d" begin="0\.4s" dur="0\.45s" repeatDur="0\.72s"/);
@@ -112,18 +112,19 @@ test("motion and fades end together, with time to show the last eaten cell", () 
   assert.doesNotMatch(svg, /repeatCount|indefinite|fill="freeze"/);
 });
 
-test("zero-contribution days remain static empty cells", () => {
-  const svg = buildSvg([[{ count: 0, level: 0 }]]);
-  assert.match(svg, /class="empty"/);
-  assert.doesNotMatch(svg, /class="(?:l[1-4]|pac|portal)"|<animate/);
+test("a calendar with contributions on every day displays static walls", () => {
+  const svg = buildSvg([[{ count: 1, level: 1 }, { count: 10, level: 4 }]]);
+  assert.match(svg, /<rect class="l1"[^>]*\/>/);
+  assert.match(svg, /<rect class="l4"[^>]*\/>/);
+  assert.doesNotMatch(svg, /class="(?:pellet|pac|portal)"|<animate/);
 });
 
-test("separated food is connected by an invisible jump and matching portal rings", () => {
-  const food = { count: 3, level: 1 };
-  const empty = { count: 0, level: 0 };
-  const svg = buildSvg([[food], [empty], [food]]);
-  assert.match(svg, /class="empty" x="29" y="14"[^>]*\/>/);
-  assert.doesNotMatch(svg, /class="l1" x="29"|class="pellet"/);
+test("a wall separating food creates a hidden jump and matching portal rings", () => {
+  const food = { count: 0, level: 0 };
+  const wall = { count: 3, level: 1 };
+  const svg = buildSvg([[food], [wall], [food]]);
+  assert.match(svg, /class="l1" x="29" y="14"[^>]*\/>/);
+  assert.doesNotMatch(svg, /class="pellet" cx="35"/);
   assert.match(svg, /path="M0,0 L30,0" keyPoints="0;0;1;1;1" keyTimes="0;0\.2;0\.26;0\.4;1"/);
   assert.match(svg, /values="1;1;0;0;1;1" keyTimes="0;0\.06;0\.2;0\.26;0\.4;1"/);
   assert.match(svg, /<g class="portal" opacity="0"><circle cx="20" cy="20"[^>]*\/><circle cx="50" cy="20"[^>]*\/>/);
@@ -131,16 +132,26 @@ test("separated food is connected by an invisible jump and matching portal rings
   assert.match(svg, /values="1;1;0;0" keyTimes="0;0\.4;0\.4336;1"/);
 });
 
+test("connected food can be reached by walking around a wall", () => {
+  const food = { count: 0, level: 0 };
+  const wall = { count: 3, level: 1 };
+  const svg = buildSvg([[food, food], [wall, food], [food, food]], {
+    random: seededRandom(1),
+  });
+  assert.doesNotMatch(svg, /class="portal"/);
+  assert.doesNotMatch(svg, /class="pellet" cx="35" cy="20"/);
+  assert.match(svg, /path="M0,0 L0,15 L(?:15,15 L30,15 L30,0|-15,15 L-30,15 L-30,0)"/);
+});
 
 test("a branching grid falls back to a connected walk and fades on first visit", () => {
-  const day = { count: 1, level: 1 };
+  const day = { count: 0, level: 0 };
   const grid = [[undefined, day], [day, day, day]];
   const order = pathOrder(grid, { random: seededRandom(1) });
   assertCompletePath(grid, order, { allowRevisits: true });
   assert.equal(order.length, 5);
   assert.notDeepEqual(order, pathOrder(grid, { random: seededRandom(42) }));
   const svg = buildSvg(grid, { random: seededRandom(1) });
-  const junction = svg.match(/<rect class="l1" x="29" y="29"[^>]*>(.*?)<\/rect>/)[1];
+  const junction = svg.match(/<circle class="pellet" cx="35" cy="35"[^>]*>(.*?)<\/circle>/)[1];
   assert.match(junction, /keyTimes="0;0\.111111;0\.142222;1"/);
 });
 
