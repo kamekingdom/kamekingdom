@@ -87,9 +87,10 @@ test("partial first and last weeks retain valid routes", () => {
 });
 
 test("every annual fade has strictly increasing times within one playback", () => {
-  const svg = buildSvg(demoCalendar(), { random: seededRandom(7) });
-  const fades = [...svg.matchAll(/<animate attributeName="opacity"[^>]*>/g)];
-  assert.equal(fades.length, 368);
+  const grid = demoCalendar();
+  const svg = buildSvg(grid, { random: seededRandom(7) });
+  const fades = [...svg.matchAll(/<rect class="l[1-4]"[^>]*>(<animate attributeName="opacity"[^>]*>)/g)];
+  assert.equal(fades.length, grid.flat().filter(({ level }) => level > 0).length);
   for (const [tag] of fades) {
     const times = tag.match(/keyTimes="([^"]+)"/)[1].split(";").map(Number);
     const values = tag.match(/values="([^"]+)"/)[1].split(";");
@@ -111,11 +112,23 @@ test("motion and fades end together, with time to show the last eaten cell", () 
   assert.doesNotMatch(svg, /repeatCount|indefinite|fill="freeze"/);
 });
 
-test("zero-contribution days remain visible as pellets", () => {
+test("zero-contribution days remain static empty cells", () => {
   const svg = buildSvg([[{ count: 0, level: 0 }]]);
   assert.match(svg, /class="empty"/);
-  assert.match(svg, /class="pellet"/);
-  assert.doesNotMatch(svg, /class="l[1-4]"/);
+  assert.doesNotMatch(svg, /class="(?:l[1-4]|pac|portal)"|<animate/);
+});
+
+test("separated food is connected by an invisible jump and matching portal rings", () => {
+  const food = { count: 3, level: 1 };
+  const empty = { count: 0, level: 0 };
+  const svg = buildSvg([[food], [empty], [food]]);
+  assert.match(svg, /class="empty" x="29" y="14"[^>]*\/>/);
+  assert.doesNotMatch(svg, /class="l1" x="29"|class="pellet"/);
+  assert.match(svg, /path="M0,0 L30,0" keyPoints="0;0;1;1;1" keyTimes="0;0\.2;0\.26;0\.4;1"/);
+  assert.match(svg, /values="1;1;0;0;1;1" keyTimes="0;0\.06;0\.2;0\.26;0\.4;1"/);
+  assert.match(svg, /<g class="portal" opacity="0"><circle cx="20" cy="20"[^>]*\/><circle cx="50" cy="20"[^>]*\/>/);
+  assert.match(svg, /values="0;0;1;1;0;0" keyTimes="0;0\.06;0\.2;0\.26;0\.4;1"/);
+  assert.match(svg, /values="1;1;0;0" keyTimes="0;0\.4;0\.4336;1"/);
 });
 
 
@@ -131,9 +144,9 @@ test("a branching grid falls back to a connected walk and fades on first visit",
   assert.match(junction, /keyTimes="0;0\.111111;0\.142222;1"/);
 });
 
-test("disconnected days fail with a useful error", () => {
+test("a continuous path cannot be built through disconnected days", () => {
   const day = { count: 1, level: 1 };
-  assert.throws(() => buildSvg([[day, undefined, day]]), {
+  assert.throws(() => pathOrder([[day, undefined, day]]), {
     name: "RangeError",
     message: "Contribution grid days must form a connected calendar",
   });
