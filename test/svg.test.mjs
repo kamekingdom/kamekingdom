@@ -143,16 +143,26 @@ test("connected food can be reached by walking around a wall", () => {
   assert.match(svg, /path="M0,0 L0,15 L(?:15,15 L30,15 L30,0|-15,15 L-30,15 L-30,0)"/);
 });
 
-test("a branching grid falls back to a connected walk and fades on first visit", () => {
+test("a branching grid uses the shortest walk and fades on first visit", () => {
   const day = { count: 0, level: 0 };
   const grid = [[undefined, day], [day, day, day]];
   const order = pathOrder(grid, { random: seededRandom(1) });
   assertCompletePath(grid, order, { allowRevisits: true });
   assert.equal(order.length, 5);
-  assert.notDeepEqual(order, pathOrder(grid, { random: seededRandom(42) }));
   const svg = buildSvg(grid, { random: seededRandom(1) });
   const junction = svg.match(/<circle class="pellet" cx="35" cy="35"[^>]*>(.*?)<\/circle>/)[1];
   assert.match(junction, /keyTimes="0;0\.111111;0\.142222;1"/);
+});
+
+test("equally short walks are ranked by how often they retrace an edge", () => {
+  const day = { count: 0, level: 0 };
+  const grid = [[day, day, day], [undefined, day, day, day], [undefined, undefined, day]];
+  const order = pathOrder(grid, { random: seededRandom(1) });
+  assertCompletePath(grid, order, { allowRevisits: true });
+  const edges = order.slice(1).map((cell, index) =>
+    [order[index].join(","), cell.join(",")].sort().join(" -> "));
+  assert.equal(edges.length, 8);
+  assert.equal(new Set(edges).size, 7);
 });
 
 test("a continuous path cannot be built through disconnected days", () => {

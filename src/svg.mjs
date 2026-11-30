@@ -1,5 +1,7 @@
 // Animated SVG renderer adapted from gregkozakiewicz/pacman-contribution-graph.
 
+import { shortestWalk } from "./shortest-walk.mjs";
+
 const CELL = 12;
 const GAP = 3;
 const PITCH = CELL + GAP;
@@ -136,7 +138,13 @@ export function pathOrder(grid, { random = Math.random } = {}) {
   }
   if (cells.length < 2) return cells;
   const seed = randomHamiltonian(grid, cells, random, 500);
-  return seed ? backbite(grid, seed, random, seed.length * 14) : connectedWalk(grid, cells, random);
+  if (seed) return backbite(grid, seed, random, seed.length * 14);
+
+  const bound = connectedWalk(grid, cells, random).length - 1;
+  const indexes = new Map(cells.map((cell, index) => [cell.join(","), index]));
+  const adjacency = cells.map(([week, day]) =>
+    neighbors(grid, week, day).map((cell) => indexes.get(cell.join(","))));
+  return shortestWalk(adjacency, bound, random).map((index) => cells[index]);
 }
 
 const centerX = (week) => MARGIN_X + week * PITCH + CELL / 2;
