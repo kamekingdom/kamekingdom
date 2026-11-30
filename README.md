@@ -1,10 +1,6 @@
 ### 中村 裕大 / Yudai Nakamura
 Bridging advanced AI research with real-world impact through hands-on system development.
 
----
-
-### Contributions
-
 <div align="center">
   <img src="https://raw.githubusercontent.com/kamekingdom/kamekingdom/refs/heads/output/pacman-contributions.svg" alt="Pac-Man navigating a maze made from Yudai's GitHub contributions" width="100%" />
 </div>
