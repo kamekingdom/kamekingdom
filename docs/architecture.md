@@ -40,8 +40,9 @@ generated artifacts therefore have separate publication paths.
   endpoint and reappears at the other. The shared animation timeline keeps the
   character hidden while it moves across the gap. Visiting each group once
   uses the minimum number of warps for that calendar.
-- Playback runs once. After a brief pause on the last cell, the calendar is
-  restored and Pac-Man stops at the starting position.
+- After the last pellet is eaten, the wall outlines light up twice. Pellets
+  fade back in along the route while Pac-Man is hidden. The next cycle
+  restarts at the first cell and follows the same route.
 - Empty input raises a descriptive `RangeError`. A single day remains renderable.
 - Coordinates use two decimal places. Animation time fractions use six so that
   short fade intervals do not collapse on a full-year calendar.

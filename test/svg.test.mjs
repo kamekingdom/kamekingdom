@@ -10,6 +10,12 @@ function seededRandom(seed) {
   };
 }
 
+function animationTimes(tag) {
+  const duration = Number(tag.match(/dur="([\d.]+)s"/)[1]);
+  return tag.match(/keyTimes="([^"]+)"/)[1].split(";").map((fraction) =>
+    Math.round(Number(fraction) * duration * 1000) / 1000);
+}
+
 function assertCompletePath(grid, order, { allowRevisits = false } = {}) {
   const cells = grid.flatMap((column, week) =>
     Array.from({ length: 7 }, (_, day) => column[day] ? `${week},${day}` : null)
@@ -97,19 +103,34 @@ test("every annual fade has strictly increasing times within one playback", () =
     assert.equal(times.length, values.length);
     assert.equal(times[0], 0);
     assert.equal(times.at(-1), 1);
+    assert.deepEqual(values, ["1", "1", "0", "0", "1", "1"]);
+    assert.match(tag, /repeatCount="indefinite"/);
     for (let index = 1; index < times.length; index++) {
       assert.ok(times[index] > times[index - 1], tag);
     }
   }
 });
 
-test("motion and fades end together, with time to show the last eaten cell", () => {
+test("the walls light up after the last pellet and all pellets return before the same motion repeats", () => {
   const day = { count: 0, level: 0 };
-  const svg = buildSvg([[day, day]], { random: seededRandom(1) });
-  assert.match(svg, /<animateMotion begin="0\.4s" dur="0\.72s"[^>]*keyPoints="0;1;1" keyTimes="0;0\.166667;1"/);
-  assert.match(svg, /<animate attributeName="d" begin="0\.4s" dur="0\.45s" repeatDur="0\.72s"/);
-  assert.match(svg, /<animate attributeName="opacity" begin="0\.4s" dur="0\.72s" values="1;1;0;0" keyTimes="0;0\.166667;0\.213333;1"/);
-  assert.doesNotMatch(svg, /repeatCount|indefinite|fill="freeze"/);
+  const wall = { count: 1, level: 2 };
+  const svg = buildSvg([[day, day, wall]], { random: seededRandom(1) });
+  const motion = svg.match(/<animateMotion[^>]*>/)[0];
+  const stage = svg.match(/<animate attributeName="stroke-opacity"[^>]*>/)[0];
+  const pacman = svg.match(/<animate attributeName="opacity"[^>]*values="0;1;1;0;0"[^>]*>/)[0];
+  const pellets = [...svg.matchAll(/<circle class="pellet"[^>]*>(<animate[^>]*>)/g)]
+    .map(([, tag]) => animationTimes(tag)).sort((a, b) => a[1] - b[1]);
+  const end = animationTimes(motion).at(-1);
+  assert.match(motion, /repeatCount="indefinite"[^>]*keyPoints="0;0;1;1"/);
+  assert.match(stage, /values="0;0;0\.85;0;0\.65;0;0"/);
+  assert.ok(pellets[1][2] < animationTimes(stage)[1]);
+  assert.equal(animationTimes(stage)[5], pellets[0][3]);
+  assert.ok(animationTimes(pacman)[3] < pellets[0][3]);
+  assert.ok(pellets[0][4] < pellets[1][3]);
+  assert.ok(pellets[1][4] < end);
+  for (const times of [animationTimes(stage), animationTimes(pacman), ...pellets]) {
+    assert.equal(times.at(-1), end);
+  }
 });
 
 test("a calendar with contributions on every day displays static walls", () => {
@@ -125,11 +146,16 @@ test("a wall separating food creates a hidden jump and matching portal rings", (
   const svg = buildSvg([[food], [wall], [food]]);
   assert.match(svg, /class="l1" x="29" y="14"[^>]*\/>/);
   assert.doesNotMatch(svg, /class="pellet" cx="35"/);
-  assert.match(svg, /path="M0,0 L30,0" keyPoints="0;0;1;1;1" keyTimes="0;0\.2;0\.26;0\.4;1"/);
-  assert.match(svg, /values="1;1;0;0;1;1" keyTimes="0;0\.06;0\.2;0\.26;0\.4;1"/);
+  const motion = svg.match(/<animateMotion[^>]*>/)[0];
+  const pacman = svg.match(/<animate[^>]*values="0;1;1;0;0;1;1;0;0"[^>]*>/)[0];
+  const pulse = svg.match(/<animate[^>]*values="0;0;1;1;0;0"[^>]*>/)[0];
+  assert.match(motion, /path="M0,0 L30,0" keyPoints="0;0;0;1;1;1"/);
   assert.match(svg, /<g class="portal" opacity="0"><circle cx="20" cy="20"[^>]*\/><circle cx="50" cy="20"[^>]*\/>/);
-  assert.match(svg, /values="0;0;1;1;0;0" keyTimes="0;0\.06;0\.2;0\.26;0\.4;1"/);
-  assert.match(svg, /values="1;1;0;0" keyTimes="0;0\.4;0\.4336;1"/);
+  const transit = animationTimes(motion).slice(2, 4);
+  assert.deepEqual(transit, [0.6, 0.66]);
+  assert.deepEqual(animationTimes(pacman).slice(3, 5), transit);
+  assert.deepEqual(animationTimes(pulse).slice(2, 4), transit);
+  assert.equal(animationTimes(pulse).at(-1), animationTimes(motion).at(-1));
 });
 
 test("connected food can be reached by walking around a wall", () => {
@@ -151,7 +177,7 @@ test("a branching grid uses the shortest walk and fades on first visit", () => {
   assert.equal(order.length, 5);
   const svg = buildSvg(grid, { random: seededRandom(1) });
   const junction = svg.match(/<circle class="pellet" cx="35" cy="35"[^>]*>(.*?)<\/circle>/)[1];
-  assert.match(junction, /keyTimes="0;0\.111111;0\.142222;1"/);
+  assert.deepEqual(animationTimes(junction).slice(1, 3), [0.52, 0.554]);
 });
 
 test("equally short walks are ranked by how often they retrace an edge", () => {
