@@ -11,7 +11,12 @@ const R = CELL * 0.7;
 const SECONDS_PER_CELL = 0.12;
 const EAT_SECONDS = SECONDS_PER_CELL * 0.28;
 const START_PAUSE = 0.4;
-const END_PAUSE = 0.6;
+const PACMAN_FADE = 0.18;
+const CLEAR_PAUSE = 0.28;
+const WALL_PULSE = 0.4;
+const REFILL_SWEEP = 1.45;
+const REFILL_FADE = 0.36;
+const READY_PAUSE = 0.28;
 const WARP_PAUSE = 0.06;
 const WARP_FADE = 0.14;
 const WARP_CROSSING = 0.06;
@@ -175,11 +180,11 @@ function foodOrder(grid, options) {
 }
 
 function playback(order) {
-  const visits = new Map([[cellKey(order[0]), 0]]);
-  const motion = [[0, 0]];
-  const opacity = [[0, 1]];
+  const visits = new Map([[cellKey(order[0]), { at: START_PAUSE, index: 0 }]]);
+  const motion = [[0, 0], [START_PAUSE, 0]];
+  const opacity = [[0, 0], [PACMAN_FADE, 1]];
   const portals = [];
-  let elapsed = 0;
+  let elapsed = START_PAUSE;
   let distance = 0;
   for (let index = 1; index < order.length; index++) {
     const from = order[index - 1];
@@ -204,16 +209,24 @@ function playback(order) {
     }
     motion.push([elapsed, distance]);
     const key = cellKey(to);
-    if (!visits.has(key)) visits.set(key, elapsed);
+    if (!visits.has(key)) visits.set(key, { at: elapsed, index: visits.size });
   }
-  const duration = round(elapsed + END_PAUSE);
+  const clear = round(elapsed + CLEAR_PAUSE);
+  const refill = round(clear + WALL_PULSE * 2);
+  const refillSpread = visits.size > 1 ? REFILL_SWEEP : 0;
+  const restart = round(refill + refillSpread + REFILL_FADE + READY_PAUSE);
+  // A whole number of chomps keeps the mouth in phase at each restart.
+  const duration = round(Math.ceil(restart / CHOMP) * CHOMP);
   return {
     visits,
     motion: [...motion, [duration, distance]],
-    opacity: [...opacity, [duration, 1]],
+    opacity: [...opacity, [clear, 1], [clear + PACMAN_FADE, 0], [duration, 0]],
     portals,
     duration,
     distance,
+    clear,
+    refill,
+    refillSpread,
   };
 }
 
@@ -223,9 +236,9 @@ function keyframes(frames, duration, maxValue = 1) {
   return { times, values };
 }
 
-function animateOpacity(frames, duration) {
+function animateLoop(attribute, frames, duration) {
   const { times, values } = keyframes(frames, duration);
-  return `<animate attributeName="opacity" begin="${START_PAUSE}s" dur="${duration}s" values="${values}" keyTimes="${times}"/>`;
+  return `<animate attributeName="${attribute}" dur="${duration}s" repeatCount="indefinite" values="${values}" keyTimes="${times}"/>`;
 }
 
 function pacPath(angleDegrees) {
@@ -237,24 +250,33 @@ function pacPath(angleDegrees) {
   return `M0,0 L${upperX},${upperY} A${R},${R} 0 1,0 ${lowerX},${lowerY} Z`;
 }
 
-function eatAnimation(arrival, duration) {
-  const frames = [[0, 1]];
-  if (arrival > 0) frames.push([arrival, 1]);
-  frames.push([arrival + EAT_SECONDS, 0], [duration, 0]);
-  return animateOpacity(frames, duration);
+function animatePellet({ at, index }, { visits, duration, refill, refillSpread }) {
+  const restore = refill + refillSpread * index / Math.max(visits.size - 1, 1);
+  return animateLoop("opacity", [
+    [0, 1], [at, 1], [at + EAT_SECONDS, 0],
+    [restore, 0], [restore + REFILL_FADE, 1], [duration, 1],
+  ], duration);
+}
+
+function animateWalls({ clear, refill, duration }) {
+  return animateLoop("stroke-opacity", [
+    [0, 0], [clear, 0], [clear + WALL_PULSE / 2, 0.85],
+    [clear + WALL_PULSE, 0], [clear + WALL_PULSE * 1.5, 0.65],
+    [refill, 0], [duration, 0],
+  ], duration);
 }
 
 function renderPortals(portals, duration) {
   return portals.map(({ from, to, flash, hide, land, end }) => {
     const rings = [from, to].map(([week, day]) =>
       `<circle cx="${centerX(week)}" cy="${centerY(day)}" r="8"/>`).join("");
-    const pulse = animateOpacity([[0, 0], [flash, 0], [hide, 1], [land, 1], [end, 0], [duration, 0]], duration);
+    const pulse = animateLoop("opacity", [[0, 0], [flash, 0], [hide, 1], [land, 1], [end, 0], [duration, 0]], duration);
     return `<g class="portal" opacity="0">${rings}${pulse}</g>`;
   }).join("");
 }
 
 function renderPacman(order, timeline) {
-  const { motion, opacity, distance, portals, duration } = timeline;
+  const { motion, opacity, distance, duration } = timeline;
   const [startWeek, startDay] = order[0];
   let move = "";
   if (order.length > 1) {
@@ -262,17 +284,17 @@ function renderPacman(order, timeline) {
       `${(week - startWeek) * PITCH},${(day - startDay) * PITCH}`).join(" L");
     const movement = keyframes(motion, duration, distance);
     move = `
-      <animateMotion begin="${START_PAUSE}s" dur="${duration}s" rotate="auto"
+      <animateMotion dur="${duration}s" repeatCount="indefinite" rotate="auto"
         path="${motionPath}" keyPoints="${movement.values}" keyTimes="${movement.times}" calcMode="linear"/>`;
   }
-  const warp = portals.length ? animateOpacity(opacity, duration) : "";
+  const visibility = animateLoop("opacity", opacity, duration);
 
   return `
   <g class="pac" transform="translate(${centerX(startWeek)},${centerY(startDay)})">
-    <path d="${pacPath(MOUTH_SHUT)}">
-      <animate attributeName="d" begin="${START_PAUSE}s" dur="${CHOMP}s" repeatDur="${duration}s"
+    <path d="${pacPath(MOUTH_SHUT)}" opacity="0">
+      <animate attributeName="d" dur="${CHOMP}s" repeatCount="indefinite"
         calcMode="spline" keyTimes="0;0.5;1" keySplines="0.4 0 0.6 1;0.4 0 0.6 1"
-        values="${pacPath(MOUTH_SHUT)};${pacPath(MOUTH_OPEN)};${pacPath(MOUTH_SHUT)}"/>${move}${warp}
+        values="${pacPath(MOUTH_SHUT)};${pacPath(MOUTH_OPEN)};${pacPath(MOUTH_SHUT)}"/>${move}${visibility}
     </path>
   </g>`;
 }
@@ -295,7 +317,7 @@ export function buildSvg(grid, options) {
         `<rect class="${style}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2"/>`,
       );
       if (cell.level === 0) {
-        const eaten = eatAnimation(timeline.visits.get(`${week},${day}`), timeline.duration);
+        const eaten = animatePellet(timeline.visits.get(`${week},${day}`), timeline);
         pellets.push(
           `<circle class="pellet" cx="${centerX(week)}" cy="${centerY(day)}" r="1.6">${eaten}</circle>`,
         );
@@ -305,27 +327,29 @@ export function buildSvg(grid, options) {
   if (squares.length === 0) throw new RangeError("Contribution grid must contain at least one day");
   const portals = timeline ? renderPortals(timeline.portals, timeline.duration) : "";
   const pacman = timeline ? renderPacman(order, timeline) : "";
+  const stage = timeline ? animateWalls(timeline) : "";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="sans-serif">
   <style>
     :root {
       --empty:#ebedf0; --l1:#9be9a8; --l2:#40c463; --l3:#30a14e; --l4:#216e39;
-      --pac:#ffd93b; --pellet:#a56a00; --portal:#8250df;
+      --pac:#ffd93b; --pellet:#a56a00; --portal:#8250df; --stage:#0969da;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --empty:#161b22; --l1:#0e4429; --l2:#006d32; --l3:#26a641; --l4:#39d353;
-        --pac:#ffd93b; --pellet:#ffe08a; --portal:#bc8cff;
+        --pac:#ffd93b; --pellet:#ffe08a; --portal:#bc8cff; --stage:#e6edf3;
       }
     }
     .empty { fill: var(--empty); }
     .l1 { fill: var(--l1); } .l2 { fill: var(--l2); }
     .l3 { fill: var(--l3); } .l4 { fill: var(--l4); }
+    .l1, .l2, .l3, .l4 { stroke: var(--stage); stroke-width: 1.3; }
     .pac { fill: var(--pac); }
     .pellet { fill: var(--pellet); }
     .portal { fill: none; stroke: var(--portal); stroke-width: 1.8; }
   </style>
-  <g>${squares.join("")}</g>
+  <g stroke-opacity="0">${squares.join("")}${stage}</g>
   <g>${pellets.join("")}</g>
   <g>${portals}</g>
   ${pacman}
