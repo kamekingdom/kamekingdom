@@ -3,6 +3,14 @@ Bridging advanced AI research with real-world impact through hands-on system dev
 
 ---
 
+### Contributions
+
+<div align="center">
+  <img src="https://raw.githubusercontent.com/kamekingdom/kamekingdom/refs/heads/output/pacman-contributions.svg" alt="Pac-Man navigating a maze made from Yudai's GitHub contributions" width="100%" />
+</div>
+
+---
+
 <!-- ─── Tech Stack ─────────────────────────────────────────── -->
 ### Tech Stack
 
@@ -112,11 +120,3 @@ Bridging advanced AI research with real-world impact through hands-on system dev
 ![Ubuntu](assets/tech-stack/ubuntu.svg)
 <!-- tech-stack:end -->
 <!-- ────────────────────────────────────────────────────────── -->
-
----
-
-### Contributions
-
-<div align="center">
-  <img src="https://raw.githubusercontent.com/kamekingdom/kamekingdom/refs/heads/output/pacman-contributions.svg" alt="Pac-Man navigating a maze made from Yudai's GitHub contributions" width="100%" />
-</div>
