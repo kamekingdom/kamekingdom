@@ -45,7 +45,8 @@ test("a single contribution day renders without invalid numbers", () => {
   const svg = buildSvg(grid);
   assert.match(svg, /^<svg /);
   assert.match(svg, /class="l1"/);
-  assert.match(svg, /path="M20,20"/);
+  assert.match(svg, /class="pac" transform="translate\(20,20\)"/);
+  assert.doesNotMatch(svg, /<animateMotion/);
   assert.doesNotMatch(svg, /NaN|Infinity|undefined/);
 });
 
@@ -62,6 +63,15 @@ test("annual routes cover all cells and only move to neighbors", () => {
   }
 });
 
+test("a one-day final week supports varied routes without retracing", () => {
+  const grid = demoCalendar();
+  grid[52].length = 1;
+  const orders = [1, 7, 42, 2026].map((seed) =>
+    pathOrder(grid, { random: seededRandom(seed) }));
+  for (const order of orders) assertCompletePath(grid, order);
+  assert.equal(new Set(orders.map((order) => JSON.stringify(order))).size, orders.length);
+});
+
 test("partial first and last weeks retain valid routes", () => {
   for (let firstDay = 0; firstDay < 7; firstDay++) {
     for (let lastDay = 0; lastDay < 7; lastDay++) {
@@ -76,9 +86,9 @@ test("partial first and last weeks retain valid routes", () => {
   }
 });
 
-test("every annual fade has strictly increasing times within the animation loop", () => {
+test("every annual fade has strictly increasing times within one playback", () => {
   const svg = buildSvg(demoCalendar(), { random: seededRandom(7) });
-  const fades = [...svg.matchAll(/<animate attributeName="opacity"[^>]*dur="44\.16s"[^>]*>/g)];
+  const fades = [...svg.matchAll(/<animate attributeName="opacity"[^>]*>/g)];
   assert.equal(fades.length, 368);
   for (const [tag] of fades) {
     const times = tag.match(/keyTimes="([^"]+)"/)[1].split(";").map(Number);
@@ -90,6 +100,15 @@ test("every annual fade has strictly increasing times within the animation loop"
       assert.ok(times[index] > times[index - 1], tag);
     }
   }
+});
+
+test("motion and fades end together, with time to show the last eaten cell", () => {
+  const day = { count: 1, level: 4 };
+  const svg = buildSvg([[day, day]], { random: seededRandom(1) });
+  assert.match(svg, /<animateMotion begin="0\.4s" dur="0\.72s"[^>]*keyPoints="0;1;1" keyTimes="0;0\.166667;1"/);
+  assert.match(svg, /<animate attributeName="d" begin="0\.4s" dur="0\.45s" repeatDur="0\.72s"/);
+  assert.match(svg, /<animate attributeName="opacity" begin="0\.4s" dur="0\.72s" values="1;1;0;0" keyTimes="0;0\.166667;0\.213333;1"/);
+  assert.doesNotMatch(svg, /repeatCount|indefinite|fill="freeze"/);
 });
 
 test("zero-contribution days remain visible as pellets", () => {
@@ -105,10 +124,11 @@ test("a branching grid falls back to a connected walk and fades on first visit",
   const grid = [[undefined, day], [day, day, day]];
   const order = pathOrder(grid, { random: seededRandom(1) });
   assertCompletePath(grid, order, { allowRevisits: true });
-  assert.ok(order.length > 4);
+  assert.equal(order.length, 5);
+  assert.notDeepEqual(order, pathOrder(grid, { random: seededRandom(42) }));
   const svg = buildSvg(grid, { random: seededRandom(1) });
-  const firstSquare = svg.match(/<rect class="l1"[^>]*>(.*?)<\/rect>/)[1];
-  assert.match(firstSquare, /keyTimes="0;/);
+  const junction = svg.match(/<rect class="l1" x="29" y="29"[^>]*>(.*?)<\/rect>/)[1];
+  assert.match(junction, /keyTimes="0;0\.111111;0\.142222;1"/);
 });
 
 test("disconnected days fail with a useful error", () => {
