@@ -1,15 +1,20 @@
 // Animated SVG renderer adapted from gregkozakiewicz/pacman-contribution-graph.
 
+import { shortestWalk } from "./shortest-walk.mjs";
+
 const CELL = 12;
 const GAP = 3;
 const PITCH = CELL + GAP;
 const MARGIN_X = 14;
 const MARGIN_Y = 14;
-const R = CELL * 0.85;
+const R = CELL * 0.7;
 const SECONDS_PER_CELL = 0.12;
 const EAT_SECONDS = SECONDS_PER_CELL * 0.28;
 const START_PAUSE = 0.4;
 const END_PAUSE = 0.6;
+const WARP_PAUSE = 0.06;
+const WARP_FADE = 0.14;
+const WARP_CROSSING = 0.06;
 const CHOMP = 0.45;
 const MOUTH_OPEN = 45;
 const MOUTH_SHUT = 2;
@@ -133,11 +138,95 @@ export function pathOrder(grid, { random = Math.random } = {}) {
   }
   if (cells.length < 2) return cells;
   const seed = randomHamiltonian(grid, cells, random, 500);
-  return seed ? backbite(grid, seed, random, seed.length * 14) : connectedWalk(grid, cells, random);
+  if (seed) return backbite(grid, seed, random, seed.length * 14);
+
+  const bound = connectedWalk(grid, cells, random).length - 1;
+  const indexes = new Map(cells.map((cell, index) => [cell.join(","), index]));
+  const adjacency = cells.map(([week, day]) =>
+    neighbors(grid, week, day).map((cell) => indexes.get(cell.join(","))));
+  return shortestWalk(adjacency, bound, random).map((index) => cells[index]);
 }
 
 const centerX = (week) => MARGIN_X + week * PITCH + CELL / 2;
 const centerY = (day) => MARGIN_Y + day * PITCH + CELL / 2;
+const cellKey = (cell) => cell.join(",");
+
+function foodOrder(grid, options) {
+  const food = grid.map((week) => week.map((cell) => cell?.level === 0 ? cell : undefined));
+  const seen = new Set();
+  const order = [];
+  for (let week = 0; week < food.length; week++) {
+    for (let day = 0; day < ROWS; day++) {
+      if (!exists(food, week, day) || seen.has(`${week},${day}`)) continue;
+      const group = [];
+      const queue = [[week, day]];
+      for (const cell of queue) {
+        const [column, row] = cell;
+        const key = cellKey(cell);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        (group[column] ??= [])[row] = food[column][row];
+        queue.push(...neighbors(food, column, row));
+      }
+      order.push(...pathOrder(group, options));
+    }
+  }
+  return order;
+}
+
+function playback(order) {
+  const visits = new Map([[cellKey(order[0]), 0]]);
+  const motion = [[0, 0]];
+  const opacity = [[0, 1]];
+  const portals = [];
+  let elapsed = 0;
+  let distance = 0;
+  for (let index = 1; index < order.length; index++) {
+    const from = order[index - 1];
+    const to = order[index];
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+    const length = Math.hypot(dx, dy);
+    if (length === 1) {
+      elapsed += SECONDS_PER_CELL;
+      distance += length;
+    } else {
+      const flash = elapsed + WARP_PAUSE;
+      const hide = flash + WARP_FADE;
+      const land = hide + WARP_CROSSING;
+      elapsed = land + WARP_FADE;
+      // Both rings are lit and Pac-Man is hidden while it crosses the gap.
+      motion.push([hide, distance]);
+      distance += length;
+      motion.push([land, distance]);
+      opacity.push([flash, 1], [hide, 0], [land, 0], [elapsed, 1]);
+      portals.push({ from, to, flash, hide, land, end: elapsed });
+    }
+    motion.push([elapsed, distance]);
+    const key = cellKey(to);
+    if (!visits.has(key)) visits.set(key, elapsed);
+  }
+  const duration = round(elapsed + END_PAUSE);
+  return {
+    visits,
+    motion: [...motion, [duration, distance]],
+    opacity: [...opacity, [duration, 1]],
+    portals,
+    duration,
+    distance,
+  };
+}
+
+function keyframes(frames, duration, maxValue = 1) {
+  const times = frames.map(([at]) => time(at / duration)).join(";");
+  const values = frames.map(([, value]) => time(value / maxValue)).join(";");
+  return { times, values };
+}
+
+function animateOpacity(frames, duration) {
+  const { times, values } = keyframes(frames, duration);
+  return `<animate attributeName="opacity" begin="${START_PAUSE}s" dur="${duration}s" values="${values}" keyTimes="${times}"/>`;
+}
 
 function pacPath(angleDegrees) {
   const angle = (angleDegrees * Math.PI) / 180;
@@ -148,82 +237,85 @@ function pacPath(angleDegrees) {
   return `M0,0 L${upperX},${upperY} A${R},${R} 0 1,0 ${lowerX},${lowerY} Z`;
 }
 
-function eatAnimation(index, duration) {
-  const arrival = index * SECONDS_PER_CELL;
-  const start = time(arrival / duration);
-  const end = time((arrival + EAT_SECONDS) / duration);
-  const keyTimes = index === 0 ? `0;${end};1` : `0;${start};${end};1`;
-  const values = index === 0 ? "1;0;0" : "1;1;0;0";
-  return `<animate attributeName="opacity" begin="${START_PAUSE}s" dur="${duration}s" values="${values}" keyTimes="${keyTimes}"/>`;
+function eatAnimation(arrival, duration) {
+  const frames = [[0, 1]];
+  if (arrival > 0) frames.push([arrival, 1]);
+  frames.push([arrival + EAT_SECONDS, 0], [duration, 0]);
+  return animateOpacity(frames, duration);
+}
+
+function renderPortals(portals, duration) {
+  return portals.map(({ from, to, flash, hide, land, end }) => {
+    const rings = [from, to].map(([week, day]) =>
+      `<circle cx="${centerX(week)}" cy="${centerY(day)}" r="8"/>`).join("");
+    const pulse = animateOpacity([[0, 0], [flash, 0], [hide, 1], [land, 1], [end, 0], [duration, 0]], duration);
+    return `<g class="portal" opacity="0">${rings}${pulse}</g>`;
+  }).join("");
+}
+
+function renderPacman(order, timeline) {
+  const { motion, opacity, distance, portals, duration } = timeline;
+  const [startWeek, startDay] = order[0];
+  let move = "";
+  if (order.length > 1) {
+    const motionPath = "M" + order.map(([week, day]) =>
+      `${(week - startWeek) * PITCH},${(day - startDay) * PITCH}`).join(" L");
+    const movement = keyframes(motion, duration, distance);
+    move = `
+      <animateMotion begin="${START_PAUSE}s" dur="${duration}s" rotate="auto"
+        path="${motionPath}" keyPoints="${movement.values}" keyTimes="${movement.times}" calcMode="linear"/>`;
+  }
+  const warp = portals.length ? animateOpacity(opacity, duration) : "";
+
+  return `
+  <g class="pac" transform="translate(${centerX(startWeek)},${centerY(startDay)})">
+    <path d="${pacPath(MOUTH_SHUT)}">
+      <animate attributeName="d" begin="${START_PAUSE}s" dur="${CHOMP}s" repeatDur="${duration}s"
+        calcMode="spline" keyTimes="0;0.5;1" keySplines="0.4 0 0.6 1;0.4 0 0.6 1"
+        values="${pacPath(MOUTH_SHUT)};${pacPath(MOUTH_OPEN)};${pacPath(MOUTH_SHUT)}"/>${move}${warp}
+    </path>
+  </g>`;
 }
 
 export function buildSvg(grid, options) {
-  const order = pathOrder(grid, options);
-  const count = order.length;
-  if (count === 0) throw new RangeError("Contribution grid must contain at least one day");
-  const travel = (count - 1) * SECONDS_PER_CELL;
-  const duration = round(travel + END_PAUSE);
+  const order = foodOrder(grid, options);
+  const timeline = order.length ? playback(order) : null;
   const width = MARGIN_X * 2 + grid.length * PITCH - GAP;
   const height = MARGIN_Y * 2 + ROWS * PITCH - GAP;
-
-  const orderIndex = new Map();
-  order.forEach(([week, day], index) => {
-    const key = `${week},${day}`;
-    if (!orderIndex.has(key)) orderIndex.set(key, index);
-  });
-
-  const emptyCells = [];
   const squares = [];
   const pellets = [];
   for (let week = 0; week < grid.length; week++) {
     for (let day = 0; day < ROWS; day++) {
       const cell = grid[week][day];
       if (!cell) continue;
-      const x = round(MARGIN_X + week * PITCH);
-      const y = round(MARGIN_Y + day * PITCH);
-      const index = orderIndex.get(`${week},${day}`);
-      const eaten = eatAnimation(index, duration);
-      emptyCells.push(
-        `<rect class="empty" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2"/>`,
+      const x = MARGIN_X + week * PITCH;
+      const y = MARGIN_Y + day * PITCH;
+      const style = cell.level === 0 ? "empty" : `l${cell.level}`;
+      squares.push(
+        `<rect class="${style}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2"/>`,
       );
-      if (cell.level > 0) {
-        squares.push(
-          `<rect class="l${cell.level}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2">${eaten}</rect>`,
-        );
-      } else {
+      if (cell.level === 0) {
+        const eaten = eatAnimation(timeline.visits.get(`${week},${day}`), timeline.duration);
         pellets.push(
-          `<circle class="pellet" cx="${round(x + CELL / 2)}" cy="${round(y + CELL / 2)}" r="1.6">${eaten}</circle>`,
+          `<circle class="pellet" cx="${centerX(week)}" cy="${centerY(day)}" r="1.6">${eaten}</circle>`,
         );
       }
     }
   }
-
-  const [startWeek, startDay] = order[0];
-  const motionPath = "M" + order.map(([week, day]) =>
-    `${(week - startWeek) * PITCH},${(day - startDay) * PITCH}`).join(" L");
-  const motion = count > 1 ? `
-      <animateMotion begin="${START_PAUSE}s" dur="${duration}s" rotate="auto"
-        path="${motionPath}" keyPoints="0;1;1" keyTimes="0;${time(travel / duration)};1" calcMode="linear"/>` : "";
-
-  const pacman = `
-  <g class="pac" transform="translate(${centerX(startWeek)},${centerY(startDay)})">
-    <path d="${pacPath(MOUTH_SHUT)}">
-      <animate attributeName="d" begin="${START_PAUSE}s" dur="${CHOMP}s" repeatDur="${duration}s"
-        calcMode="spline" keyTimes="0;0.5;1" keySplines="0.4 0 0.6 1;0.4 0 0.6 1"
-        values="${pacPath(MOUTH_SHUT)};${pacPath(MOUTH_OPEN)};${pacPath(MOUTH_SHUT)}"/>${motion}
-    </path>
-  </g>`;
+  if (squares.length === 0) throw new RangeError("Contribution grid must contain at least one day");
+  const portals = timeline ? renderPortals(timeline.portals, timeline.duration) : "";
+  const pacman = timeline ? renderPacman(order, timeline) : "";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="sans-serif">
   <style>
     :root {
       --empty:#ebedf0; --l1:#9be9a8; --l2:#40c463; --l3:#30a14e; --l4:#216e39;
-      --pac:#ffd93b; --pellet:#e0a92e;
+      --pac:#ffd93b; --pellet:#a56a00; --portal:#8250df;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --empty:#161b22; --l1:#0e4429; --l2:#006d32; --l3:#26a641; --l4:#39d353;
-        --pac:#ffd93b; --pellet:#ffe08a;
+        --pac:#ffd93b; --pellet:#ffe08a; --portal:#bc8cff;
       }
     }
     .empty { fill: var(--empty); }
@@ -231,10 +323,11 @@ export function buildSvg(grid, options) {
     .l3 { fill: var(--l3); } .l4 { fill: var(--l4); }
     .pac { fill: var(--pac); }
     .pellet { fill: var(--pellet); }
+    .portal { fill: none; stroke: var(--portal); stroke-width: 1.8; }
   </style>
-  <g>${emptyCells.join("")}</g>
-  <g>${pellets.join("")}</g>
   <g>${squares.join("")}</g>
+  <g>${pellets.join("")}</g>
+  <g>${portals}</g>
   ${pacman}
 </svg>`;
 }

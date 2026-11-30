@@ -23,13 +23,23 @@ generated artifacts therefore have separate publication paths.
   weeks stay missing rather than appearing as zero-contribution days.
 - Contribution levels are relative to the largest count in the fetched calendar.
   They are this renderer's scale, not a copy of GitHub's own color thresholds.
-- The route tries a randomized Hamiltonian path (each existing cell once), using
+- Days with contributions keep their GitHub-style color and act as walls.
+  Days with zero contributions contain pellets. A calendar with walls on every
+  day stays static.
+- Within each group of adjoining pellet cells, the route tries a randomized
+  Hamiltonian path (each cell once), using
   a minimum-remaining-neighbors heuristic and then backbite moves for variety.
   Days with only one neighbor are tried as endpoints first.
-- If the bounded search finds no such path, a depth-first walk revisits cells as
-  needed, choosing neighbors at random and ending at the last new cell. This
-  keeps each move adjacent and covers all cells. The animation may run longer;
-  each cell fades on its first visit. Disconnected input is rejected.
+- If that search finds no such path, [a dynamic program](../src/shortest-walk.mjs)
+  computes the shortest walk through the group. It minimizes walking steps,
+  then repeated edges among walks with the same length. The calculation
+  tracks connected components and degree parity across at most seven days at
+  a time, and reconstructs a walk through the selected edges. Each pellet
+  fades on the first visit.
+- Between groups, paired portal rings light up and Pac-Man disappears at one
+  endpoint and reappears at the other. The shared animation timeline keeps the
+  character hidden while it moves across the gap. Visiting each group once
+  uses the minimum number of warps for that calendar.
 - Playback runs once. After a brief pause on the last cell, the calendar is
   restored and Pac-Man stops at the starting position.
 - Empty input raises a descriptive `RangeError`. A single day remains renderable.
