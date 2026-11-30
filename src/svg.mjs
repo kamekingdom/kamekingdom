@@ -20,6 +20,13 @@ const READY_PAUSE = 0.28;
 const WARP_PAUSE = 0.06;
 const WARP_FADE = 0.14;
 const WARP_CROSSING = 0.06;
+const CHASER_MIN_STEPS = 6;
+const CHASER_MAX_STEPS = 13;
+const CHASER_MAX_ENCOUNTERS = 3;
+const CHASER_DELAY = 0.42;
+const CHASER_ARRIVAL_DELAY = 0.08;
+const CHASER_HOLD = 0.3;
+const CHASER_FADE = 0.16;
 const CHOMP = 0.45;
 const MOUTH_OPEN = 45;
 const MOUTH_SHUT = 2;
@@ -186,6 +193,7 @@ function playback(order) {
   const portals = [];
   let elapsed = START_PAUSE;
   let distance = 0;
+  let sectionStart = 0;
   for (let index = 1; index < order.length; index++) {
     const from = order[index - 1];
     const to = order[index];
@@ -205,7 +213,8 @@ function playback(order) {
       distance += length;
       motion.push([land, distance]);
       opacity.push([flash, 1], [hide, 0], [land, 0], [elapsed, 1]);
-      portals.push({ from, to, flash, hide, land, end: elapsed });
+      portals.push({ from, to, flash, hide, land, end: elapsed, fromIndex: index - 1, sectionStart });
+      sectionStart = index;
     }
     motion.push([elapsed, distance]);
     const key = cellKey(to);
@@ -239,6 +248,15 @@ function keyframes(frames, duration, maxValue = 1) {
 function animateLoop(attribute, frames, duration) {
   const { times, values } = keyframes(frames, duration);
   return `<animate attributeName="${attribute}" dur="${duration}s" repeatCount="indefinite" values="${values}" keyTimes="${times}"/>`;
+}
+
+function animateMotion(order, frames, duration, distance) {
+  const [startWeek, startDay] = order[0];
+  const path = "M" + order.map(([week, day]) =>
+    `${(week - startWeek) * PITCH},${(day - startDay) * PITCH}`).join(" L");
+  const { times, values } = keyframes(frames, duration, distance);
+  return `<animateMotion dur="${duration}s" repeatCount="indefinite" rotate="auto"
+        path="${path}" keyPoints="${values}" keyTimes="${times}" calcMode="linear"/>`;
 }
 
 function pacPath(angleDegrees) {
@@ -278,15 +296,7 @@ function renderPortals(portals, duration) {
 function renderPacman(order, timeline) {
   const { motion, opacity, distance, duration } = timeline;
   const [startWeek, startDay] = order[0];
-  let move = "";
-  if (order.length > 1) {
-    const motionPath = "M" + order.map(([week, day]) =>
-      `${(week - startWeek) * PITCH},${(day - startDay) * PITCH}`).join(" L");
-    const movement = keyframes(motion, duration, distance);
-    move = `
-      <animateMotion dur="${duration}s" repeatCount="indefinite" rotate="auto"
-        path="${motionPath}" keyPoints="${movement.values}" keyTimes="${movement.times}" calcMode="linear"/>`;
-  }
+  const move = order.length > 1 ? animateMotion(order, motion, duration, distance) : "";
   const visibility = animateLoop("opacity", opacity, duration);
 
   return `
@@ -297,6 +307,48 @@ function renderPacman(order, timeline) {
         values="${pacPath(MOUTH_SHUT)};${pacPath(MOUTH_OPEN)};${pacPath(MOUTH_SHUT)}"/>${move}${visibility}
     </path>
   </g>`;
+}
+
+function renderChaser(order, { portals, clear, duration }) {
+  const chases = [];
+  for (const portal of portals) {
+    const { fromIndex, sectionStart } = portal;
+    const seen = new Set([cellKey(order[fromIndex])]);
+    let start = fromIndex;
+    // A non-repeating approach keeps the chaser out of Pac-Man's way at turns.
+    while (start > sectionStart && fromIndex - start < CHASER_MAX_STEPS) {
+      const key = cellKey(order[start - 1]);
+      if (seen.has(key)) break;
+      seen.add(key);
+      start--;
+    }
+    if (fromIndex - start >= CHASER_MIN_STEPS) chases.push({ portal, start });
+  }
+
+  const count = Math.min(CHASER_MAX_ENCOUNTERS, chases.length);
+  return Array.from({ length: count }, (_, index) => {
+    const { portal, start } = chases[Math.floor((index + 0.5) * chases.length / count)];
+    const steps = portal.fromIndex - start;
+    const approach = order.slice(start, portal.fromIndex + 1);
+    const spawn = portal.flash - WARP_PAUSE - steps * SECONDS_PER_CELL + CHASER_DELAY;
+    const arrival = portal.hide + CHASER_ARRIVAL_DELAY;
+    const fade = Math.min(arrival + CHASER_HOLD, clear - CHASER_FADE);
+    const move = animateMotion(approach, [[0, 0], [spawn, 0], [arrival, steps], [duration, steps]], duration, steps);
+    const visibility = animateLoop("opacity", [
+      [0, 0], [spawn, 0], [spawn + CHASER_FADE, 1], [fade, 1],
+      [fade + CHASER_FADE, 0], [duration, 0],
+    ], duration);
+    const [week, day] = approach[0];
+    return `
+  <g transform="translate(${centerX(week)},${centerY(day)})">
+    <g class="chaser" opacity="0">
+      <path d="M-6,-3 -2,-6 H3 L7,0 3,6 H-2 L-6,3 Z"/>
+      <path class="chaser-eye" d="M0,-2 H3 L5,0 3,2 H0 Z"/>
+      ${move}
+      ${visibility}
+    </g>
+  </g>`;
+  }).join("");
 }
 
 export function buildSvg(grid, options) {
@@ -328,17 +380,18 @@ export function buildSvg(grid, options) {
   const portals = timeline ? renderPortals(timeline.portals, timeline.duration) : "";
   const pacman = timeline ? renderPacman(order, timeline) : "";
   const stage = timeline ? animateWalls(timeline) : "";
+  const chaser = timeline ? renderChaser(order, timeline) : "";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="sans-serif">
   <style>
     :root {
       --empty:#ebedf0; --l1:#9be9a8; --l2:#40c463; --l3:#30a14e; --l4:#216e39;
-      --pac:#ffd93b; --pellet:#a56a00; --portal:#8250df; --stage:#0969da;
+      --pac:#ffd93b; --pellet:#a56a00; --portal:#8250df; --stage:#0969da; --chaser:#cf394c;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --empty:#161b22; --l1:#0e4429; --l2:#006d32; --l3:#26a641; --l4:#39d353;
-        --pac:#ffd93b; --pellet:#ffe08a; --portal:#bc8cff; --stage:#e6edf3;
+        --pac:#ffd93b; --pellet:#ffe08a; --portal:#bc8cff; --stage:#e6edf3; --chaser:#ff786e;
       }
     }
     .empty { fill: var(--empty); }
@@ -348,10 +401,12 @@ export function buildSvg(grid, options) {
     .pac { fill: var(--pac); }
     .pellet { fill: var(--pellet); }
     .portal { fill: none; stroke: var(--portal); stroke-width: 1.8; }
+    .chaser { fill: var(--chaser); }
+    .chaser-eye { fill: #281014; }
   </style>
   <g stroke-opacity="0">${squares.join("")}${stage}</g>
   <g>${pellets.join("")}</g>
   <g>${portals}</g>
-  ${pacman}
+  ${pacman}${chaser}
 </svg>`;
 }

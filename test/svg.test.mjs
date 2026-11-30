@@ -156,6 +156,45 @@ test("a wall separating food creates a hidden jump and matching portal rings", (
   assert.deepEqual(animationTimes(pacman).slice(3, 5), transit);
   assert.deepEqual(animationTimes(pulse).slice(2, 4), transit);
   assert.equal(animationTimes(pulse).at(-1), animationTimes(motion).at(-1));
+  assert.doesNotMatch(svg, /class="chaser"/);
+});
+
+test("chases stay in their corridors, stop at portal entrances and share the stage loop", () => {
+  const food = { count: 0, level: 0 };
+  const wall = { count: 3, level: 1 };
+  const grid = Array.from({ length: 4 }, () => [
+    ...Array.from({ length: 8 }, () => [food]), [wall],
+  ]).flat();
+  grid.push([food]);
+  const svg = buildSvg(grid, { random: seededRandom(1) });
+  const clear = animationTimes(svg.match(/<animate attributeName="stroke-opacity"[^>]*>/)[0])[1];
+  const portals = [...svg.matchAll(/<g class="portal"[^>]*><circle cx="(\d+)" cy="(\d+)"[^>]*>.*?(<animate[^>]*>)/g)];
+  const chases = [...svg.matchAll(/<g transform="translate\((\d+),(\d+)\)">\s*<g class="chaser"[^>]*>([\s\S]*?)<\/g>/g)];
+  assert.equal(chases.length, 3);
+  let previousFade = 0;
+  for (const [, x, y, chase] of chases) {
+    const motion = chase.match(/<animateMotion[^>]*>/)[0];
+    const visibility = chase.match(/<animate attributeName="opacity"[^>]*>/)[0];
+    const path = motion.match(/path="M([^"]+)"/)[1].split(" L").map((point) => point.split(",").map(Number));
+    for (let index = 1; index < path.length; index++) {
+      const [px, py] = path[index - 1];
+      const [qx, qy] = path[index];
+      assert.equal(Math.abs(px - qx) + Math.abs(py - qy), 15);
+    }
+
+    const [endX, endY] = path.at(-1);
+    const [, , , portal] = portals.find(([, cx, cy]) => +cx === +x + endX && +cy === +y + endY);
+    const [, , depart, , finish] = animationTimes(portal);
+    const [, spawn, arrival, motionEnd] = animationTimes(motion);
+    const [, fadeIn, , leave, invisible, visibilityEnd] = animationTimes(visibility);
+    assert.match(motion, /repeatCount="indefinite"[^>]*keyPoints="0;0;1;1"/);
+    assert.equal(spawn, fadeIn);
+    assert.ok(spawn > previousFade && spawn < depart);
+    assert.ok(arrival > depart && arrival < finish && leave > arrival);
+    assert.ok(invisible <= clear);
+    assert.equal(motionEnd, visibilityEnd);
+    previousFade = invisible;
+  }
 });
 
 test("connected food can be reached by walking around a wall", () => {

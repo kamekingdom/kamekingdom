@@ -40,6 +40,9 @@ generated artifacts therefore have separate publication paths.
   endpoint and reappears at the other. The shared animation timeline keeps the
   character hidden while it moves across the gap. Visiting each group once
   uses the minimum number of warps for that calendar.
+- On up to three approaches with room to build up a chase, a pursuer follows
+  the same corridor a few cells behind Pac-Man. It stops at the portal
+  entrance after Pac-Man crosses and fades out before the stage resets.
 - After the last pellet is eaten, the wall outlines light up twice. Pellets
   fade back in along the route while Pac-Man is hidden. The next cycle
   restarts at the first cell and follows the same route.
