@@ -25,9 +25,13 @@ generated artifacts therefore have separate publication paths.
   They are this renderer's scale, not a copy of GitHub's own color thresholds.
 - The route tries a randomized Hamiltonian path (each existing cell once), using
   a minimum-remaining-neighbors heuristic and then backbite moves for variety.
+  Days with only one neighbor are tried as endpoints first.
 - If the bounded search finds no such path, a depth-first walk revisits cells as
-  needed. This keeps each move adjacent and covers all cells. The animation may
-  run longer; each cell fades on its first visit. Disconnected input is rejected.
+  needed, choosing neighbors at random and ending at the last new cell. This
+  keeps each move adjacent and covers all cells. The animation may run longer;
+  each cell fades on its first visit. Disconnected input is rejected.
+- Playback runs once. After a brief pause on the last cell, the calendar is
+  restored and Pac-Man stops at the starting position.
 - Empty input raises a descriptive `RangeError`. A single day remains renderable.
 - Coordinates use two decimal places. Animation time fractions use six so that
   short fade intervals do not collapse on a full-year calendar.

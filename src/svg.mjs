@@ -7,6 +7,9 @@ const MARGIN_X = 14;
 const MARGIN_Y = 14;
 const R = CELL * 0.85;
 const SECONDS_PER_CELL = 0.12;
+const EAT_SECONDS = SECONDS_PER_CELL * 0.28;
+const START_PAUSE = 0.4;
+const END_PAUSE = 0.6;
 const CHOMP = 0.45;
 const MOUTH_OPEN = 45;
 const MOUTH_SHUT = 2;
@@ -25,18 +28,14 @@ function neighbors(grid, week, day) {
   return result;
 }
 
-function randomHamiltonian(grid, random, tries) {
-  const cells = [];
-  for (let week = 0; week < grid.length; week++) {
-    for (let day = 0; day < ROWS; day++) {
-      if (exists(grid, week, day)) cells.push([week, day]);
-    }
-  }
-  const total = cells.length;
-  if (total < 2) return cells;
-  const start = cells[0];
+function randomHamiltonian(grid, cells, random, tries) {
+  // A day with only one neighbor must be at an end of a once-per-cell route.
+  const endpoints = cells.filter(([week, day]) => neighbors(grid, week, day).length === 1);
+  if (endpoints.length > 2) return null;
+  const starts = endpoints.length ? endpoints : cells;
 
   for (let attempt = 0; attempt < tries; attempt++) {
+    const start = starts[Math.floor(random() * starts.length)];
     const seen = new Set([`${start[0]},${start[1]}`]);
     const path = [start];
     let current = start;
@@ -63,31 +62,26 @@ function randomHamiltonian(grid, random, tries) {
       seen.add(`${current[0]},${current[1]}`);
       path.push(current);
     }
-    if (path.length === total) return path;
+    if (path.length === cells.length) return path;
   }
   return null;
 }
 
 // A connected walk is always possible even when a once-per-cell path is not.
 // Backtracking can revisit cells, but never jumps across missing calendar days.
-function connectedWalk(grid) {
-  const cells = [];
-  for (let week = 0; week < grid.length; week++) {
-    for (let day = 0; day < ROWS; day++) {
-      if (exists(grid, week, day)) cells.push([week, day]);
-    }
-  }
-  if (cells.length === 0) return [];
+function connectedWalk(grid, cells, random) {
   const seen = new Set();
   const path = [];
   function visit(cell) {
     const [week, day] = cell;
     seen.add(`${week},${day}`);
     path.push(cell);
-    for (const next of neighbors(grid, week, day)) {
+    const adjacent = neighbors(grid, week, day);
+    while (adjacent.length > 0 && seen.size < cells.length) {
+      const [next] = adjacent.splice(Math.floor(random() * adjacent.length), 1);
       if (seen.has(next.join(","))) continue;
       visit(next);
-      path.push(cell);
+      if (seen.size < cells.length) path.push(cell);
     }
   }
   visit(cells[0]);
@@ -131,8 +125,15 @@ function backbite(grid, path, random, moves) {
 }
 
 export function pathOrder(grid, { random = Math.random } = {}) {
-  const seed = randomHamiltonian(grid, random, 500);
-  return seed ? backbite(grid, seed, random, seed.length * 14) : connectedWalk(grid);
+  const cells = [];
+  for (let week = 0; week < grid.length; week++) {
+    for (let day = 0; day < ROWS; day++) {
+      if (exists(grid, week, day)) cells.push([week, day]);
+    }
+  }
+  if (cells.length < 2) return cells;
+  const seed = randomHamiltonian(grid, cells, random, 500);
+  return seed ? backbite(grid, seed, random, seed.length * 14) : connectedWalk(grid, cells, random);
 }
 
 const centerX = (week) => MARGIN_X + week * PITCH + CELL / 2;
@@ -147,31 +148,21 @@ function pacPath(angleDegrees) {
   return `M0,0 L${upperX},${upperY} A${R},${R} 0 1,0 ${lowerX},${lowerY} Z`;
 }
 
-function eatAnimation(fraction, fadeWidth, duration) {
-  // Keep the last fade inside the loop, and preserve sub-percent intervals.
-  const start = time(Math.min(fraction, 1 - fadeWidth));
-  const end = time(Math.min(fraction + fadeWidth, 1));
-  let keyTimes;
-  let values;
-  if (start <= 0) {
-    keyTimes = `0;${end || 0.001};1`;
-    values = "1;0;0";
-  } else if (end >= 1) {
-    keyTimes = `0;${start};1`;
-    values = "1;1;0";
-  } else {
-    keyTimes = `0;${start};${end};1`;
-    values = "1;1;0;0";
-  }
-  return `<animate attributeName="opacity" dur="${duration}s" repeatCount="indefinite" values="${values}" keyTimes="${keyTimes}"/>`;
+function eatAnimation(index, duration) {
+  const arrival = index * SECONDS_PER_CELL;
+  const start = time(arrival / duration);
+  const end = time((arrival + EAT_SECONDS) / duration);
+  const keyTimes = index === 0 ? `0;${end};1` : `0;${start};${end};1`;
+  const values = index === 0 ? "1;0;0" : "1;1;0;0";
+  return `<animate attributeName="opacity" begin="${START_PAUSE}s" dur="${duration}s" values="${values}" keyTimes="${keyTimes}"/>`;
 }
 
 export function buildSvg(grid, options) {
   const order = pathOrder(grid, options);
   const count = order.length;
   if (count === 0) throw new RangeError("Contribution grid must contain at least one day");
-  const duration = round(count * SECONDS_PER_CELL);
-  const fadeWidth = 0.28 / count;
+  const travel = (count - 1) * SECONDS_PER_CELL;
+  const duration = round(travel + END_PAUSE);
   const width = MARGIN_X * 2 + grid.length * PITCH - GAP;
   const height = MARGIN_Y * 2 + ROWS * PITCH - GAP;
 
@@ -191,18 +182,13 @@ export function buildSvg(grid, options) {
       const x = round(MARGIN_X + week * PITCH);
       const y = round(MARGIN_Y + day * PITCH);
       const index = orderIndex.get(`${week},${day}`);
-      const fraction = count > 1 ? index / (count - 1) : 0;
-      const eaten = eatAnimation(fraction, fadeWidth, duration);
+      const eaten = eatAnimation(index, duration);
       emptyCells.push(
         `<rect class="empty" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2"/>`,
       );
       if (cell.level > 0) {
-        const pulse =
-          cell.level === 4
-            ? '<animate attributeName="opacity" dur="1s" repeatCount="indefinite" values="1;0.55;1" keyTimes="0;0.5;1"/>'
-            : "";
         squares.push(
-          `<rect class="l${cell.level}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2">${pulse}${eaten}</rect>`,
+          `<rect class="l${cell.level}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2">${eaten}</rect>`,
         );
       } else {
         pellets.push(
@@ -212,18 +198,20 @@ export function buildSvg(grid, options) {
     }
   }
 
-  const motion =
-    "M" + order.map(([week, day]) => `${round(centerX(week))},${round(centerY(day))}`).join(" L");
+  const [startWeek, startDay] = order[0];
+  const motionPath = "M" + order.map(([week, day]) =>
+    `${(week - startWeek) * PITCH},${(day - startDay) * PITCH}`).join(" L");
+  const motion = count > 1 ? `
+      <animateMotion begin="${START_PAUSE}s" dur="${duration}s" rotate="auto"
+        path="${motionPath}" keyPoints="0;1;1" keyTimes="0;${time(travel / duration)};1" calcMode="linear"/>` : "";
 
   const pacman = `
-  <g class="pac">
+  <g class="pac" transform="translate(${centerX(startWeek)},${centerY(startDay)})">
     <path d="${pacPath(MOUTH_SHUT)}">
-      <animate attributeName="d" dur="${CHOMP}s" repeatCount="indefinite"
+      <animate attributeName="d" begin="${START_PAUSE}s" dur="${CHOMP}s" repeatDur="${duration}s"
         calcMode="spline" keyTimes="0;0.5;1" keySplines="0.4 0 0.6 1;0.4 0 0.6 1"
-        values="${pacPath(MOUTH_SHUT)};${pacPath(MOUTH_OPEN)};${pacPath(MOUTH_SHUT)}"/>
+        values="${pacPath(MOUTH_SHUT)};${pacPath(MOUTH_OPEN)};${pacPath(MOUTH_SHUT)}"/>${motion}
     </path>
-    <animateMotion dur="${duration}s" repeatCount="indefinite" rotate="auto"
-      path="${motion}" keyPoints="0;1" keyTimes="0;1" calcMode="linear"/>
   </g>`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="sans-serif">
